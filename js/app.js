@@ -8583,13 +8583,15 @@ function immoGlobalStats(year) {
   const rendNetPost   = brut > 0 ? cfAnnPost   / brut * 100 : 0;
   const pctRemb       = brut > 0 ? Math.round(equity / brut * 100) : 0; // equity = capital remboursé uniquement si brut = montant crédit
 
-  // Réel global — on agrège tous les biens
-  let loyersHtTot = 0, depTot = 0;
+  // Réel global — on somme les cfReel individuels (qui gèrent la TF correctement)
+  let loyersHtTot = 0, depTot = 0, cfReelTot = 0;
   STATE.biens_immo.forEach(b => {
-    loyersHtTot += immoLoyersHtYtd(b.id, year);
-    depTot      += immoDepensesYtd(b.id, year);
+    const rr = immoRentabiliteReelle(b.id, year);
+    if (!rr) return;
+    loyersHtTot += rr.loyersHt;
+    depTot      += rr.depenses + rr.taxe; // taxe = réelle saisie ou 0 si fallback
+    cfReelTot   += rr.cfReel;
   });
-  const cfReelTot = loyersHtTot - depTot - taxeTot;
 
   // Mois loyers globaux (union des mois couverts par n'importe quel bien)
   const moisLoyerSet = new Set();
@@ -8734,9 +8736,9 @@ function immoGlobalBloc() {
             <p class="text-slate-600 text-xs">${g.moisLoyers} loyer${g.moisLoyers > 1 ? 's' : ''} saisi${g.moisLoyers > 1 ? 's' : ''}</p>
           </div>
           <div class="bg-slate-700/40 rounded-lg p-3">
-            <p class="text-slate-400 text-xs mb-1">Dépenses + TF</p>
-            <p class="text-red-400 font-bold">−${fmt(Math.round(g.depTot + g.taxeTot))}</p>
-            <p class="text-slate-600 text-xs">${g.moisCharges} mois · TF ${fmt(g.taxeTot)}</p>
+            <p class="text-slate-400 text-xs mb-1">Dépenses réelles</p>
+            <p class="text-red-400 font-bold">−${fmt(Math.round(g.depTot))}</p>
+            <p class="text-slate-600 text-xs">${g.moisCharges} mois</p>
           </div>
           <div class="bg-slate-700/40 rounded-lg p-3">
             <p class="text-slate-400 text-xs mb-1">Cashflow réel YTD</p>
