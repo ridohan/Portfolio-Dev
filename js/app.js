@@ -2969,7 +2969,11 @@ function modalEditPosition(type) {
           </div>
           <!-- Champs ETF/bourse standard -->
           <div id="edit-fields-bourse" class="${!isEpargne && !isCrypto ? '' : 'hidden'}">
-            ${!isCrypto ? `<div><label class="label">ISIN</label><input id="edit-isin" class="input" /></div>` : ''}
+            ${!isCrypto ? `
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="label">ISIN</label><input id="edit-isin" class="input" /></div>
+              <div><label class="label">Nom <span class="text-slate-500">optionnel</span></label><input id="edit-nom" class="input" placeholder="ex: VWCE" /></div>
+            </div>` : ''}
             <div class="grid grid-cols-2 gap-2 mt-2">
               <div><label class="label">Prix d'achat (€)</label><input id="edit-pa" type="number" step="0.01" min="0" class="input" /></div>
               <div><label class="label">Quantité</label><input id="edit-qty" type="number" step="0.000001" min="0" class="input" /></div>
@@ -3234,11 +3238,12 @@ function openEditPosition(pos) {
     if (g('edit-symbole'))    g('edit-symbole').value    = pos.symbole     || '';
     if (g('edit-identifiant')) g('edit-identifiant').value = pos.identifiant || '';
   } else {
-    if (g('edit-isin'))         g('edit-isin').value         = pos.identifiant  || '';
-    if (g('edit-pa'))           g('edit-pa').value           = pos.prix_achat   != null ? pos.prix_achat  : '';
-    if (g('edit-qty'))          g('edit-qty').value          = pos.quantite     != null ? pos.quantite    : '';
-    if (g('edit-asset-type'))   g('edit-asset-type').value   = pos.asset_type   || '';
-    if (g('edit-pos-categorie')) g('edit-pos-categorie').value = pos.categorie  || '';
+    if (g('edit-isin'))          g('edit-isin').value          = pos.identifiant  || '';
+    if (g('edit-nom'))           g('edit-nom').value           = pos.nom !== pos.identifiant ? (pos.nom || '') : '';
+    if (g('edit-pa'))            g('edit-pa').value            = pos.prix_achat   != null ? pos.prix_achat  : '';
+    if (g('edit-qty'))           g('edit-qty').value           = pos.quantite     != null ? pos.quantite    : '';
+    if (g('edit-asset-type'))    g('edit-asset-type').value    = pos.asset_type   || '';
+    if (g('edit-pos-categorie')) g('edit-pos-categorie').value = pos.categorie    || '';
   }
 
   document.getElementById('form-edit-position').onsubmit = async e => {
@@ -3279,15 +3284,22 @@ function openEditPosition(pos) {
         };
       } else {
         const isin      = gv('edit-isin');
+        const nom       = gv('edit-nom');
         const assetType = gv('edit-asset-type');
         const categorie = gv('edit-pos-categorie');
         updates = {
           identifiant: isin || pos.identifiant,
+          ...(nom ? { nom } : {}),
           prix_achat:  gn('edit-pa'),
           quantite:    gn('edit-qty'),
           ...(assetType ? { asset_type: assetType } : { asset_type: undefined }),
           ...(categorie ? { categorie } : { categorie: undefined }),
         };
+        // Propager le nom dans STATE.prices pour l'affichage
+        if (nom) {
+          const priceEntry = STATE.prices.find(p => p.isin === (isin || pos.identifiant));
+          if (priceEntry) priceEntry.nom = nom;
+        }
       }
       STATE.positions = STATE.positions.map(p => p.id === pos.id ? { ...p, ...updates } : p);
       closeModal('edit-position');
