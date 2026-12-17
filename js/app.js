@@ -8569,6 +8569,28 @@ function immoRentabiliteReelle(bienId, year) {
   return { loyersHt, depenses, taxe, cfReel, moisLoyers, moisCharges, loyersAnn, depAnn, depDetail, cfProjete, rendProjete };
 }
 
+// ── Dépenses générales (CFE, comptable, etc.) ─────────────────────────────────
+
+const GEN_DEP_TYPES = {
+  cfe:         'CFE',
+  comptable:   'Comptable / Expert',
+  logiciel:    'Logiciel / Abonnement',
+  assurance:   'Assurance globale',
+  frais_divers:'Frais divers',
+};
+
+function immoDepGeneralesYtd(year) {
+  return STATE.depenses_immo
+    .filter(d => d.bien_id === '__general__' && d.date && new Date(d.date).getFullYear() === year)
+    .reduce((s, d) => s + Number(d.montant_ttc || 0), 0);
+}
+
+function immoDepGeneralesForYear(year) {
+  return STATE.depenses_immo
+    .filter(d => d.bien_id === '__general__' && d.date && new Date(d.date).getFullYear() === year)
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
 // ── Dashboard card ────────────────────────────────────────────────────────────
 
 // ── Vue globale consolidée ────────────────────────────────────────────────────
@@ -8604,12 +8626,16 @@ function immoGlobalStats(year) {
     depTot      += rr.depenses + rr.taxe; // taxe = réelle saisie ou 0 si fallback
     cfReelTot   += rr.cfReel;
   });
+  // Dépenses générales (CFE, comptable…) déduites du CF global
+  const depGeneralesTot = immoDepGeneralesYtd(year);
+  depTot    += depGeneralesTot;
+  cfReelTot -= depGeneralesTot;
 
   // Mois loyers globaux (union des mois couverts par n'importe quel bien)
   const moisLoyerSet = new Set();
   const yStart = new Date(year, 0, 1), yEnd = new Date(year, 11, 31, 23, 59, 59);
   STATE.depenses_immo
-    .filter(d => d.type === 'loyer' && d.bien_id !== '__tva__' && d.periode_debut && d.periode_fin)
+    .filter(d => d.type === 'loyer' && d.bien_id !== '__tva__' && d.bien_id !== '__general__' && d.periode_debut && d.periode_fin)
     .forEach(d => {
       const s = parseLD(d.periode_debut), e = parseLD(d.periode_fin);
       if (e < yStart || s > yEnd) return;
@@ -8623,7 +8649,7 @@ function immoGlobalStats(year) {
   // Mois charges globaux
   const moisChargeSet = new Set();
   STATE.depenses_immo
-    .filter(d => d.type !== 'loyer' && d.bien_id !== '__tva__' && d.date)
+    .filter(d => d.type !== 'loyer' && d.bien_id !== '__tva__' && d.bien_id !== '__general__' && d.date)
     .forEach(d => { if (new Date(d.date).getFullYear() === year) moisChargeSet.add(new Date(d.date).getMonth()); });
   const moisCharges = moisChargeSet.size;
 
@@ -8641,7 +8667,7 @@ function immoGlobalStats(year) {
   return {
     brut, crd, equity, pctRemb,
     rendBrut, rendNetCredit, rendNetPost, cfAnnCredit, cfAnnPost,
-    loyersHtTot, depTot, taxeTot, cfReelTot,
+    loyersHtTot, depTot, taxeTot, cfReelTot, depGeneralesTot,
     moisLoyers, moisCharges, loyersAnn, depAnn, cfProjete, rendProjete,
     nbBiens: STATE.biens_immo.length,
   };
@@ -8770,7 +8796,44 @@ function immoGlobalBloc() {
         </div>`}
       </div>
     </div>
+
+    <!-- Charges générales -->
+    <div class="bg-slate-800 rounded-xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">🧾 Charges générales ${year}</h2>
+        <button onclick="openDepGeneraleModal()" class="btn-primary text-xs px-2 py-1">+ Ajouter</button>
+      </div>
+      <div id="immo-dep-generales-list">${immoDepGeneralesList(year)}</div>
+    </div>
+
   </div>`;
+}
+
+function immoDepGeneralesList(year) {
+  const deps = immoDepGeneralesForYear(year);
+  const cc   = v => v >= 0 ? 'text-emerald-400' : 'text-red-400';
+  if (!deps.length) return `<p class="text-slate-500 text-sm text-center py-4">Aucune charge générale saisie pour ${year} · CFE, comptable, logiciel…</p>`;
+  const total = deps.reduce((s, d) => s + Number(d.montant_ttc || 0), 0);
+  return `
+    <div class="space-y-2">
+      ${deps.map(d => `
+        <div class="flex items-center justify-between bg-slate-700/40 rounded-lg px-3 py-2">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="text-slate-400 text-xs flex-shrink-0">${d.date?.slice(0,10) || ''}</span>
+            <span class="text-white text-sm truncate">${GEN_DEP_TYPES[d.type] || d.type}</span>
+            ${d.note ? `<span class="text-slate-500 text-xs truncate">${esc(d.note)}</span>` : ''}
+          </div>
+          <div class="flex items-center gap-3 flex-shrink-0">
+            <span class="text-red-400 font-medium text-sm">−${fmt(Math.round(Number(d.montant_ttc || 0)))}</span>
+            <button onclick="openDepGeneraleModal('${d.id}')" class="text-slate-400 hover:text-blue-400 text-xs" title="Modifier">✏</button>
+            <button onclick="confirmDeleteDepGenerale('${d.id}')" class="text-slate-500 hover:text-red-400 text-xs" title="Supprimer">✕</button>
+          </div>
+        </div>`).join('')}
+      <div class="flex justify-between items-center pt-2 border-t border-slate-700">
+        <span class="text-slate-400 text-sm">Total charges générales</span>
+        <span class="text-red-400 font-bold">−${fmt(Math.round(total))}</span>
+      </div>
+    </div>`;
 }
 
 function immoDashboardCard() {
@@ -8843,7 +8906,8 @@ function renderImmo(app) {
       <div id="immo-tva-bloc">${immoTvaBloc()}</div>
     </div>
     ${modalBienImmo()}
-    ${modalTvaVersement()}`;
+    ${modalTvaVersement()}
+    ${modalDepGenerale()}`;
 }
 
 function bienImmoCard(bien) {
@@ -9464,6 +9528,91 @@ function modalTvaVersement() {
         <div class="flex gap-2 mt-5">
           <button onclick="closeTvaModal()" class="btn-secondary flex-1">Annuler</button>
           <button onclick="saveTvaVersement()" class="btn-primary flex-1">Enregistrer</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+// ── Dépenses générales modal + CRUD ──────────────────────────────────────────
+
+let _editingDepGeneraleId = null;
+
+function openDepGeneraleModal(depId = null) {
+  _editingDepGeneraleId = depId;
+  const dep = depId ? STATE.depenses_immo.find(d => d.id === depId) : null;
+  const now = new Date().toISOString().slice(0, 10);
+  document.getElementById('dep-gen-type').value    = dep?.type    || 'cfe';
+  document.getElementById('dep-gen-date').value    = dep?.date    || now;
+  document.getElementById('dep-gen-montant').value = dep?.montant_ttc || '';
+  document.getElementById('dep-gen-note').value    = dep?.note    || '';
+  document.getElementById('modal-dep-generale').classList.remove('hidden');
+  setTimeout(() => document.getElementById('dep-gen-montant')?.focus(), 50);
+}
+
+function closeDepGeneraleModal() {
+  document.getElementById('modal-dep-generale').classList.add('hidden');
+}
+
+function saveDepGenerale() {
+  const type    = document.getElementById('dep-gen-type').value;
+  const date    = document.getElementById('dep-gen-date').value;
+  const montant = parseFloat(document.getElementById('dep-gen-montant').value);
+  const note    = document.getElementById('dep-gen-note').value.trim();
+  if (!date || !montant || montant <= 0) { alert('Date et montant requis.'); return; }
+  const data = { bien_id: '__general__', type, date, montant_ttc: montant, montant_ht: montant, tva_rate: null, periodicite: 'annuelle', note };
+  if (_editingDepGeneraleId) {
+    const idx = STATE.depenses_immo.findIndex(d => d.id === _editingDepGeneraleId);
+    if (idx !== -1) STATE.depenses_immo[idx] = { ...STATE.depenses_immo[idx], ...data };
+  } else {
+    STATE.depenses_immo.push({ id: newId('dep'), ...data });
+  }
+  closeDepGeneraleModal();
+  autoSaveToFile();
+  const year = _immoGlobalYear;
+  setEl('immo-dep-generales-list', immoDepGeneralesList(year));
+  setEl('immo-global-bloc', immoGlobalBloc());
+}
+
+async function confirmDeleteDepGenerale(id) {
+  if (!confirm('Supprimer cette charge générale ?')) return;
+  STATE.depenses_immo = STATE.depenses_immo.filter(d => d.id !== id);
+  autoSaveToFile();
+  const year = _immoGlobalYear;
+  setEl('immo-dep-generales-list', immoDepGeneralesList(year));
+  setEl('immo-global-bloc', immoGlobalBloc());
+}
+
+function modalDepGenerale() {
+  return `
+    <div id="modal-dep-generale" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
+      onclick="if(event.target===this)closeDepGeneraleModal()">
+      <div class="modal-box w-full max-w-sm">
+        <h3 class="text-lg font-bold text-white mb-5">🧾 Charge générale</h3>
+        <div class="space-y-3">
+          <div>
+            <label class="block text-slate-400 text-xs mb-1">Type *</label>
+            <select id="dep-gen-type" class="w-full bg-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              ${Object.entries(GEN_DEP_TYPES).map(([k,v]) => `<option value="${k}">${v}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-400 text-xs mb-1">Date *</label>
+            <input id="dep-gen-date" type="date" class="w-full bg-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+          <div>
+            <label class="block text-slate-400 text-xs mb-1">Montant (€) *</label>
+            <input id="dep-gen-montant" type="number" step="0.01" min="0" placeholder="0.00"
+              class="w-full bg-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+          <div>
+            <label class="block text-slate-400 text-xs mb-1">Note (optionnel)</label>
+            <input id="dep-gen-note" type="text" placeholder="Ex : CFE 2026, Logiciel Rentila…"
+              class="w-full bg-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+        </div>
+        <div class="flex gap-2 mt-5">
+          <button onclick="closeDepGeneraleModal()" class="btn-secondary flex-1">Annuler</button>
+          <button onclick="saveDepGenerale()" class="btn-primary flex-1">Enregistrer</button>
         </div>
       </div>
     </div>`;
